@@ -312,7 +312,7 @@
       setStep(4, true,
         '<span class="val">' + esc(src.tree_hash) + '</span>' +
         (repo ? ' <a href="' + esc(repo) + '" target="_blank">source →</a>' : '') +
-        '<span class="hint">compare to <code>git rev-parse HEAD^{tree}</code> in the repo</span>');
+        '<span class="hint">SHA-256 git tree ID: compare to <code>python3 -m verify.treeid</code> on a clone at the commit</span>');
     } catch (e) { setStep(4, false, failVal(e.message)); }
 
     renderTrust(bundle, bundleErr);

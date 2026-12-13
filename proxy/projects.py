@@ -42,6 +42,7 @@ class Project:
     description: str = ""  # one-line blurb from the repo-committed manifest; shown on the landing card (#43)
     commit_sha: str = ""
     tree_hash: str = ""
+    tree_hash_kind: str = ""  # "git-sha256" (verify/treeid.py) or "image"; empty for projects stored before it existed
     listen: Optional[ListenConfig] = None
     image: str = ""
     image_port: int = 0

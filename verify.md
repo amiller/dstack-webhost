@@ -125,34 +125,14 @@ chooses its acceptance policy.
   }
   else if (!audit.some(e => e.action === 'promote')) issues.push('Audit log has no promote event.');
 
-  let githubTreeOk = null;
-  let githubTreeSha = null;
-  let ghOwner = null, ghRepo = null;
   let treeCheckGap = null;
-  if (p.tree_hash && !/^[0-9a-f]{40}$/.test(p.tree_hash)) {
-    // The daemon emits a sha256-style tree hash; GitHub's API only exposes sha1 git tree hashes,
-    // so this page cannot cross-check it. Say so — do not render a false match or mismatch.
-    treeCheckGap = 'The daemon records a ' + p.tree_hash.length + '-char tree hash (kind: ' + (src.tree_hash_kind || '?') + '); GitHub exposes 40-char sha1 tree hashes, so this page cannot cross-check them. Verify the tree yourself: clone the repo at the commit and recompute.';
-  } else if (p.source && /github\.com/.test(p.source) && p.commit_sha) {
-    const m = p.source.match(/github\.com\/([^\/]+)\/([^\/?#]+?)(?:\.git)?(?:[?#].*)?$/);
-    if (m) {
-      ghOwner = m[1]; ghRepo = m[2];
-      try {
-        const ghResp = await fetch('https://api.github.com/repos/' + ghOwner + '/' + ghRepo + '/git/commits/' + encodeURIComponent(p.commit_sha));
-        if (ghResp.ok) {
-          const gh = await ghResp.json();
-          githubTreeSha = gh.tree && gh.tree.sha;
-          githubTreeOk = githubTreeSha === p.tree_hash;
-          if (!githubTreeOk) issues.push('Daemon tree hash ' + (p.tree_hash||'').slice(0,12) + ' does not match GitHub tree hash ' + (githubTreeSha||'').slice(0,12) + '.');
-        } else if (ghResp.status === 404) {
-          issues.push('GitHub does not have commit ' + p.commit_sha.slice(0,8) + ' in that repo.');
-        } else {
-          issues.push('GitHub returned ' + ghResp.status + ' fetching the commit.');
-        }
-      } catch (e) {
-        issues.push('GitHub fetch failed: ' + e.message);
-      }
-    }
+  if (src.tree_hash_kind === 'image') {
+    // Image deploys pin a digest, not a source tree.
+  } else if (p.tree_hash && (src.tree_hash_kind !== 'git-sha256' || !/^[0-9a-f]{64}$/.test(p.tree_hash))) {
+    issues.push('Tree hash is not a SHA-256 git tree ID (kind ' + (src.tree_hash_kind || '?') + ', ' + p.tree_hash.length + ' chars).');
+  } else if (p.tree_hash) {
+    // A SHA-256 git tree ID has to be recomputed from a clone; no API serves it for a SHA-1 repo.
+    treeCheckGap = 'this page cannot hash the repository. Clone it at the commit and run python3 -m verify.treeid <dir> from tee-daemon; the output must equal the tree hash.';
   }
 
   // Audit summary: did anything change since promotion?
@@ -203,7 +183,7 @@ chooses its acceptance policy.
     } : {
       title: 'Source code',
       body: 'Pinned to commit <code>' + escape(p.commit_sha || '?') + '</code> in <a href="' + escape(p.source || '#') + '" target="_blank">' + escape(sourceLabel) + '</a>. Tree hash <code>' + escape((p.tree_hash || '').slice(0, 16)) + '…</code>'
-        + (githubTreeSha ? (githubTreeOk ? ' matches GitHub.' : ' does <strong>not</strong> match GitHub (<code>' + escape(githubTreeSha.slice(0, 16)) + '…</code>).') : (treeCheckGap ? ' — ' + escape(treeCheckGap) : '.')),
+        + (treeCheckGap ? ' — ' + escape(treeCheckGap) : '.'),
       audit: 'An auditor reads the diff at this commit and decides whether the logic is sound.',
     },
     {

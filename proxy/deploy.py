@@ -21,6 +21,7 @@ from .tracker import ContainerTracker
 from .audit import AuditLog, AuditEntry
 from .runtimes import RuntimeManager, RUNTIME_CONFIG, VOLUME_NAME, VOLUME_MOUNT
 from verify.bundle import BINDING_DOMAIN, binding_report_data
+from verify.treeid import tree_id
 
 log = logging.getLogger(__name__)
 
@@ -54,13 +55,14 @@ BUILD_STEPS = {
 }
 
 
-async def git_clone(source: str, ref: str, dest: str,
-                    commit_sha: str = "") -> tuple[str, str]:
-    """Clone source@ref to dest. Returns (commit_sha, git_tree_sha).
+# Checkout must not depend on host git config (autocrlf, lfs filters), or the checked-out
+# bytes, and so tree_id, would differ from a verifier's clone.
+CLEAN_GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 
-    The git_tree_sha is the SHA-1 of the commit's tree object — the same
-    value GitHub exposes via /repos/<owner>/<repo>/git/commits/<sha>. A
-    relying party can verify it without cloning, by querying the GitHub API.
+
+async def git_clone(source: str, ref: str, dest: str,
+                    commit_sha: str = "") -> str:
+    """Clone source@ref to dest. Returns the checked-out commit_sha.
 
     With commit_sha set (RFC 0017 pinned import), the full history is cloned
     and checked out at exactly that commit; a sha that no longer exists raises.
@@ -75,13 +77,13 @@ async def git_clone(source: str, ref: str, dest: str,
             cmd += ["--branch", ref]
     cmd += [url, dest]
     proc = await asyncio.create_subprocess_exec(
-        *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        *cmd, env=CLEAN_GIT_ENV, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     _, stderr = await proc.communicate()
     if proc.returncode != 0:
         raise ValueError(f"git clone failed: {stderr.decode().strip()}")
     if commit_sha:
         proc = await asyncio.create_subprocess_exec(
-            "git", "-C", dest, "checkout", "--detach", commit_sha,
+            "git", "-C", dest, "checkout", "--detach", commit_sha, env=CLEAN_GIT_ENV,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         _, stderr = await proc.communicate()
         if proc.returncode != 0:
@@ -92,13 +94,7 @@ async def git_clone(source: str, ref: str, dest: str,
         "git", "-C", dest, "rev-parse", "HEAD",
         stdout=asyncio.subprocess.PIPE)
     stdout, _ = await proc2.communicate()
-    commit_sha = stdout.decode().strip()
-    proc3 = await asyncio.create_subprocess_exec(
-        "git", "-C", dest, "rev-parse", "HEAD^{tree}",
-        stdout=asyncio.subprocess.PIPE)
-    stdout, _ = await proc3.communicate()
-    git_tree_sha = stdout.decode().strip()
-    return commit_sha, git_tree_sha
+    return stdout.decode().strip()
 
 
 def extract_tarball(data: bytes, dest: str) -> None:
@@ -109,21 +105,9 @@ def extract_tarball(data: bytes, dest: str) -> None:
         for m in tf.getmembers():
             if m.name.startswith("/") or ".." in m.name.split("/"):
                 raise ValueError(f"unsafe tar member: {m.name}")
+            if ".git" in m.name.split("/"):
+                raise ValueError(f"tar member inside a .git directory is not deployable: {m.name}")
         tf.extractall(dest, filter="data")
-
-
-def compute_tree_hash(directory: str) -> str:
-    h = hashlib.sha256()
-    for root, dirs, files in sorted(os.walk(directory)):
-        dirs[:] = [d for d in sorted(dirs) if d != ".git"]
-        for fname in sorted(files):
-            fpath = os.path.join(root, fname)
-            relpath = os.path.relpath(fpath, directory)
-            h.update(relpath.encode())
-            h.update(b"\0")
-            with open(fpath, "rb") as f:
-                h.update(f.read())
-    return h.hexdigest()
 
 
 # Set by main.py; the live per-app binding path is build_app_binding() below (RFC 0027).
@@ -208,7 +192,6 @@ async def deploy(store: ProjectStore, docker: DockerClient, audit_manager,
         return await _deploy_image(store, docker, audit_manager, rtm, manifest)
 
     files_dir = store.files_dir(name)
-    git_tree_sha = ""
     if files_data is not None:
         extract_tarball(files_data, files_dir)
         commit_sha = manifest.get("commit_sha", "")
@@ -222,18 +205,18 @@ async def deploy(store: ProjectStore, docker: DockerClient, audit_manager,
             # live files_dir is only replaced once the tree matches the pin,
             # so a tampered bundle never clobbers a deployed project.
             stage = files_dir + ".pin"
-            commit_sha, git_tree_sha = await git_clone(
-                source, ref, stage, commit_sha=pin_sha)
-            if pin_tree and git_tree_sha != pin_tree:
+            commit_sha = await git_clone(source, ref, stage, commit_sha=pin_sha)
+            staged_tree = await asyncio.to_thread(tree_id, stage)
+            if pin_tree and staged_tree != pin_tree:
                 shutil.rmtree(stage)
                 raise ValueError(
                     f"tree_hash mismatch for {name}: pinned {pin_tree}, "
-                    f"source at {pin_sha[:12]} hashes to {git_tree_sha}")
+                    f"source at {pin_sha[:12]} hashes to {staged_tree}")
             if os.path.exists(files_dir):
                 shutil.rmtree(files_dir)
             shutil.move(stage, files_dir)
         else:
-            commit_sha, git_tree_sha = await git_clone(source, ref, files_dir)
+            commit_sha = await git_clone(source, ref, files_dir)
 
     repo_manifest = detect_manifest(files_dir)
 
@@ -290,10 +273,9 @@ async def deploy(store: ProjectStore, docker: DockerClient, audit_manager,
     if runtime not in VALID_RUNTIMES:
         raise ValueError(f"Unknown runtime: {runtime!r}")
 
-    # For git-cloned deploys use the commit's git tree SHA so a relying
-    # party can verify it against the GitHub API. For tarball deploys,
-    # fall back to a SHA-256 over the working tree.
-    tree_hash = git_tree_sha or compute_tree_hash(files_dir)
+    # SHA-256 git tree ID of the files as deployed (git clone or tarball): a relying
+    # party recomputes it from a clone at commit_sha with verify/treeid.py.
+    tree_hash = await asyncio.to_thread(tree_id, files_dir)
 
     await run_build_step(docker, runtime, entry, files_dir)
 
@@ -304,7 +286,7 @@ async def deploy(store: ProjectStore, docker: DockerClient, audit_manager,
         name=name, runtime=runtime, entry=entry, port=port, mode=mode,
         public=bool(manifest.get("public", False)),
         env=env_vars, deployed_at=datetime.now(timezone.utc).isoformat(),
-        source=source, ref=ref, commit_sha=commit_sha, tree_hash=tree_hash,
+        source=source, ref=ref, commit_sha=commit_sha, tree_hash=tree_hash, tree_hash_kind="git-sha256",
         description=repo_manifest.get("description", ""),
         listen=listen_config, isolation=isolation,
         env_passthrough=manifest.get("env_passthrough") or repo_manifest.get("env_passthrough", []) or [],
@@ -401,7 +383,7 @@ async def _deploy_image(store: ProjectStore, docker: DockerClient,
         env=env_vars, deployed_at=datetime.now(timezone.utc).isoformat(),
         source=manifest.get("source", ""), ref=manifest.get("ref", ""),
         description=manifest.get("description", ""),
-        commit_sha=manifest.get("commit_sha", ""), tree_hash=manifest.get("tree_hash", ""),
+        commit_sha=manifest.get("commit_sha", ""), tree_hash=manifest.get("tree_hash", ""), tree_hash_kind="image",
         image=image, image_port=image_port, volumes=volumes,
         env_passthrough=env_passthrough, listen=listen_config,
         oci_runtime=oci_runtime, cap_add=cap_add, devices=devices,

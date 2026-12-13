@@ -6,7 +6,7 @@ COPY proxy/ /app/proxy/
 # needs verify/bundle.py. Only the schema (pure dataclasses) and the lazy package __init__ are
 # copied — deliberately NOT facts.py, so the verifier's dependencies never enter the attested
 # image and a change to the verifier cannot alter this image's measurement.
-COPY verify/__init__.py verify/bundle.py /app/verify/
+COPY verify/__init__.py verify/bundle.py verify/treeid.py /app/verify/
 WORKDIR /app
 ARG GIT_COMMIT
 # A missing identity must fail HERE, at build time, on every build path (compose,

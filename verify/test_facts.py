@@ -325,7 +325,7 @@ def _full_producer_bundle() -> EvidenceBundle:
             ref="main",
             commit_sha="c0mm1t5ha",
             tree_hash=tree_hash,
-            tree_hash_kind="git",
+            tree_hash_kind="git-sha256",
         ),
         image_digest="sha256:imagedigest",
         binding_quote={"pubkey": app_pubkey, "signature_chain": ["<sig-chain-root>"]},
@@ -387,7 +387,8 @@ def test_bundle_roundtrip():
     assert facts.source.ref == "main"
     assert facts.source.commit_sha == "c0mm1t5ha"
     assert facts.source.tree_hash == "deadbeef" * 8
-    assert facts.source.tree_hash_kind == "git"
+    assert facts.source.tree_hash_kind == "git-sha256"
+    assert facts.source.error == ""
 
     # app.binding -> BindingFacts (the binding quote's report_data matches the preimage)
     assert facts.binding.kind == "report-data-quote"
