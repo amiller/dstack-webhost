@@ -61,8 +61,8 @@ class SourceInfo:
     repo: str = ""
     ref: str = ""  # branch or tag
     commit_sha: str = ""
-    tree_hash: str = ""  # Git tree SHA for git repos, sha256(tree) for tarballs
-    tree_hash_kind: str = "git"  # "git" or "sha256" - distinguishes git tree vs tarball hash
+    tree_hash: str = ""  # SHA-256 git tree ID of the deployed files (verify/treeid.py)
+    tree_hash_kind: str = "git-sha256"
 
 
 @dataclass

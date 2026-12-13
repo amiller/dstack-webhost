@@ -1135,7 +1135,7 @@ class Ingress:
                     ref=project.ref or "",
                     commit_sha=project.commit_sha or "",
                     tree_hash=project.tree_hash or "",
-                    tree_hash_kind="git" if project.source else "sha256",
+                    tree_hash_kind=project.tree_hash_kind,
                 ),
                 image_digest=project.image_digest or "",
                 binding_quote=binding_quote,

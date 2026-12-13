@@ -34,14 +34,17 @@ curl -s $CVM/_api/verification/$NAME
 
 From the bundle, pull `project.source`, `project.commit_sha`, `project.tree_hash`, and the `audit` array.
 
-**Source check.** The tree hash must match what GitHub reports for the pinned commit:
+**Source check.** The tree hash is the SHA-256 git tree ID of the deployed files (`tree_hash_kind` must be `git-sha256`). Recompute it from a clone at the pinned commit, with stock git 2.29+:
 
 ```bash
-curl -s https://api.github.com/repos/<owner>/<repo>/commits/$COMMIT \
-  | python3 -c 'import sys,json; print(json.load(sys.stdin)["commit"]["tree"]["sha"])'
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1   # same checkout bytes as the daemon
+git clone <source> src && git -C src checkout $COMMIT
+S=$(mktemp -d); git init -q --object-format=sha256 $S/r
+echo '* -text -ident -filter -working-tree-encoding' > $S/r/.git/info/attributes
+(cd src && GIT_DIR=$S/r/.git GIT_WORK_TREE=. git add -A -f && GIT_DIR=$S/r/.git git write-tree)
 ```
 
-Equal → running code = published source. Not equal → halt, report the mismatch, stop.
+(`python3 -m verify.treeid src` from this repo does the same.) Equal → running code = published source. Not equal → halt, report the mismatch, stop.
 
 **Audit log.** Read it in order. The latest `promote` or `deploy` is the current attested state; its tree hash is the one you just verified. Earlier entries with different hashes can come from redeploys or platform hash-scheme changes — call them out in the verdict, don't fail on them.
 

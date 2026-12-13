@@ -9,7 +9,7 @@ Usage:
     facts = await verify.verify("https://cvm/_api/verification/my-app")
     if facts.is_valid():
         # Consumer decides: is this good enough?
-        if facts.onchain.approved and facts.source.github_tree_match:
+        if facts.onchain.approved and facts.source.tree_hash in my_reviewed_trees:
             # My policy says yes
             pass
 """

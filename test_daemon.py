@@ -1298,7 +1298,7 @@ def test_rfc0020_tamper():
     # For tamper test, we manually construct a tampered bundle
     # In real deployment, this would be served by a malicious endpoint
     tampered_facts = VerificationFacts()
-    tampered_facts.source.tree_hash = "0" * 40  # Wrong tree hash
+    tampered_facts.source.tree_hash = "0" * 64  # Wrong tree hash
     tampered_facts.errors.append("Tree hash mismatch detected")
     print(f"  Tampered tree_hash would be in errors: {tampered_facts.errors}")
 
@@ -1344,30 +1344,25 @@ def test_rfc0020_two_policies():
 
 
 def test_rfc0020_source_pull():
-    """Test that git tree SHA equals source.tree_hash (agent path)."""
+    """Test that the SHA-256 git tree ID of a clone at commit_sha equals source.tree_hash (agent path)."""
     print("\n--- Test: RFC 0020 source pull (tree hash verification) ---")
     import sys
     import subprocess
     sys.path.insert(0, os.path.dirname(__file__))
     from proxy.evidence import verify
+    from verify.treeid import tree_id
 
     endpoint = API.replace("/_api", "")
     facts = await_if_needed(verify, endpoint, "rfc-test")
+    assert facts.source.tree_hash_kind == "git-sha256", facts.source.tree_hash_kind
 
-    # For git-deployed projects, tree_hash should equal the git tree SHA
-    if facts.source.tree_hash_kind == "git":
-        # Clone the repo at the commit and compute tree SHA
-        work_dir = os.path.join(tmpdir, "repos/rfc-test-pull")
-        subprocess.run(["git", "clone", facts.source.repo, work_dir], capture_output=True, check=True)
-        subprocess.run(["git", "-C", work_dir, "checkout", facts.source.commit_sha], capture_output=True, check=True)
-        result = subprocess.run(["git", "-C", work_dir, "rev-parse", facts.source.commit_sha + "^{tree}"],
-                              capture_output=True, text=True, check=True)
-        actual_tree_sha = result.stdout.strip()
-
-        assert actual_tree_sha == facts.source.tree_hash, f"Git tree SHA mismatch: {actual_tree_sha} vs {facts.source.tree_hash}"
-        print(f"  Git tree SHA matches deployed tree_hash: {actual_tree_sha[:12]} ✓")
-    else:
-        print(f"  Skipping git tree check (tree_hash_kind={facts.source.tree_hash_kind})")
+    work_dir = os.path.join(tmpdir, "repos/rfc-test-pull")
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    subprocess.run(["git", "clone", facts.source.repo, work_dir], env=env, capture_output=True, check=True)
+    subprocess.run(["git", "-C", work_dir, "checkout", facts.source.commit_sha], env=env, capture_output=True, check=True)
+    actual = tree_id(work_dir)
+    assert actual == facts.source.tree_hash, f"tree ID mismatch: {actual} vs {facts.source.tree_hash}"
+    print(f"  SHA-256 tree ID of clone matches deployed tree_hash: {actual[:12]} ✓")
 
 
 def test_tier0_source_binding_survives_promote():

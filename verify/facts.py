@@ -118,9 +118,7 @@ class SourceFacts:
     ref: str = ""
     commit_sha: str = ""
     tree_hash: str = ""
-    tree_hash_kind: str = "git"
-    github_tree_match: bool = False
-    github_tree_sha: str = ""
+    tree_hash_kind: str = "git-sha256"
     error: str = ""
 
 
@@ -214,8 +212,6 @@ class Facts:
                 "commit_sha": self.source.commit_sha,
                 "tree_hash": self.source.tree_hash,
                 "tree_hash_kind": self.source.tree_hash_kind,
-                "github_tree_match": self.source.github_tree_match,
-                "github_tree_sha": self.source.github_tree_sha,
                 "error": self.source.error,
             },
             "errors": self.errors,
@@ -408,8 +404,8 @@ def _verify_binding(binding: dict, project: str, tree_hash: str,
             errors.append("preimage tree_hash differs from the bundle's source tree_hash")
         lengths = [len(bytes.fromhex(str(pre.get(k, "")).removeprefix("0x")))
                    for k in ("app_id", "tree_hash", "app_pubkey")]
-        if lengths[0] != 20 or lengths[1] not in (20, 32) or lengths[2] != 33:
-            errors.append(f"preimage field lengths {lengths}, expected app_id 20, tree_hash 20/32, app_pubkey 33 bytes")
+        if lengths != [20, 32, 33]:
+            errors.append(f"preimage field lengths {lengths}, expected app_id 20, tree_hash 32, app_pubkey 33 bytes")
 
         boot = _boot_events(binding_quote, quote)
         facts.compose_hash = boot["compose-hash"]
@@ -646,6 +642,11 @@ def _extract_source_facts(source: SourceInfo) -> SourceFacts:
     facts.commit_sha = source.commit_sha
     facts.tree_hash = source.tree_hash
     facts.tree_hash_kind = source.tree_hash_kind
+    if source.tree_hash_kind == "image":
+        return facts
+    if source.tree_hash_kind != "git-sha256" or not re.fullmatch(r"[0-9a-f]{64}", source.tree_hash):
+        facts.error = (f"tree_hash must be a SHA-256 git tree ID (kind git-sha256), "
+                       f"got kind {source.tree_hash_kind!r} with {len(source.tree_hash)} hex chars")
     return facts
 
 
